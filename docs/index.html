@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SVG → XML</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0c0f14;
+    --header-bg: #0e1219;
+    --code-bg: #0a0d12;
+    --panel-inner: #11161e;
+    --pill-bg: #121822;
+    --checker: #161c25;
+    --divider-strong: #1b212b;
+    --divider-subtle: #161c25;
+    --border: #232c39;
+    --accent: #36c08f;
+    --accent-deep: #1c8f6a;
+    --accent-text: #5fe0b0;
+    --accent-border: #2a6f5e;
+    --accent-surface: #0f1d18;
+    --txt-1: #e7ebf0;
+    --txt-2: #c7d0db;
+    --txt-muted: #7b8694;
+    --txt-faint: #46556a;
+    --mono: 'JetBrains Mono', ui-monospace, monospace;
+    --ui: 'Space Grotesk', system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body { overflow-x: hidden; }
+  body {
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--txt-1);
+    font-family: var(--ui);
+    display: flex;
+    flex-direction: column;
+  }
+  ::selection { background: #2a6f5e; color: #eafff6; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: #2c3340; border-radius: 8px; border: 2px solid #11151c; }
+  ::-webkit-scrollbar-thumb:hover { background: #3a424f; }
+
+  /* ── Header ── */
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 18px 28px;
+    border-bottom: 1px solid var(--divider-strong);
+    background: var(--header-bg);
+  }
+  .brand { display: flex; align-items: center; gap: 14px; }
+  .logo {
+    width: 34px; height: 34px; border-radius: 9px;
+    background: linear-gradient(135deg, #36c08f, #1c8f6a);
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 700; color: #04130d; font-size: 16px;
+    box-shadow: 0 0 0 1px #2a6f5e inset;
+  }
+  .title-1 { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
+  .title-2 { font-size: 12px; color: var(--txt-muted); margin-top: 1px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 6px 11px; border-radius: 7px;
+    background: var(--pill-bg); border: 1px solid #1f2733;
+    font-size: 12px; color: var(--txt-muted);
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: #46556a; transition: background .15s; }
+  .dot.on { background: var(--accent); }
+
+  /* ── Body grid ── */
+  .body {
+    flex: 1; display: grid; grid-template-columns: 1fr 1fr;
+    gap: 1px; background: var(--divider-strong); min-height: 0;
+  }
+  section.panel { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+  .panel-left { background: var(--bg); }
+  .panel-right { background: var(--code-bg); }
+  .panel-head {
+    display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 1px solid var(--divider-subtle);
+  }
+  .panel-head.left { padding: 13px 20px; }
+  .panel-head.right { padding: 9px 14px 9px 20px; }
+  .panel-label {
+    font-size: 12px; font-weight: 600; letter-spacing: 0.04em;
+    text-transform: uppercase; color: #8b97a6;
+  }
+  .head-btns { display: flex; gap: 6px; }
+  button { font-family: var(--mono); cursor: pointer; }
+  .sm-btn {
+    font-size: 11px; padding: 5px 10px; border-radius: 6px;
+    border: 1px solid var(--border); background: var(--pill-bg);
+    color: #9aa6b4; transition: all .12s;
+  }
+  .sm-btn.on {
+    border-color: var(--accent-border); background: var(--accent-surface);
+    color: var(--accent-text);
+  }
+
+  /* ── Drop zone ── */
+  .drop {
+    flex: 1; display: flex; align-items: center; justify-content: center;
+    padding: 32px; min-height: 0; overflow: auto; transition: background .15s;
+  }
+  .drop.dragging { background: var(--accent-surface); box-shadow: 0 0 0 2px var(--accent-border) inset; }
+
+  .empty {
+    display: flex; flex-direction: column; align-items: center; gap: 16px;
+    cursor: pointer; text-align: center; padding: 40px;
+  }
+  .empty .tile {
+    width: 64px; height: 64px; border-radius: 16px;
+    border: 1.5px dashed #2f3a48;
+    display: flex; align-items: center; justify-content: center;
+    color: var(--txt-faint); font-size: 26px;
+  }
+  .empty .h { font-size: 16px; font-weight: 600; color: #cdd5df; }
+  .empty .sub { font-size: 13px; color: #6b7686; margin-top: 5px; }
+  .empty .choose {
+    font-family: var(--mono); font-size: 11px; color: var(--accent);
+    border: 1px solid #244e42; background: var(--accent-surface);
+    padding: 7px 14px; border-radius: 7px;
+  }
+
+  .loaded { display: flex; flex-direction: column; align-items: center; gap: 18px; width: 100%; }
+  .preview-box {
+    width: min(360px, 70%); aspect-ratio: 1 / 1; border-radius: 14px;
+    padding: 26px; display: flex; align-items: center; justify-content: center;
+    border: 1px solid #1c232e; background: var(--panel-inner);
+  }
+  .preview-box.grid {
+    background-color: #11161e;
+    background-image:
+      linear-gradient(45deg, #161c25 25%, transparent 25%),
+      linear-gradient(-45deg, #161c25 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, #161c25 75%),
+      linear-gradient(-45deg, transparent 75%, #161c25 75%);
+    background-size: 18px 18px;
+    background-position: 0 0, 0 9px, 9px -9px, -9px 0;
+  }
+  .preview-box svg { width: 100%; height: 100%; display: block; }
+  .meta { display: flex; gap: 18px; font-family: var(--mono); font-size: 11px; color: var(--txt-muted); }
+
+  /* ── Code panel ── */
+  .tabs {
+    display: flex; gap: 4px; background: #10151d; padding: 4px;
+    border-radius: 8px; border: 1px solid #1c232e;
+  }
+  .tab {
+    font-size: 11.5px; padding: 6px 13px; border-radius: 6px; border: none;
+    background: transparent; color: var(--txt-muted); transition: all .12s;
+  }
+  .tab.on { background: #1d2a25; color: var(--accent-text); box-shadow: 0 0 0 1px var(--accent-border) inset; }
+  .copy-btn {
+    font-size: 11.5px; padding: 7px 14px; border-radius: 7px;
+    border: 1px solid #244e42; background: var(--accent-surface);
+    color: var(--accent-text); transition: all .12s;
+  }
+  .copy-btn.copied { border-color: var(--accent-border); background: #13241d; }
+  .head-actions { display: flex; align-items: center; gap: 6px; }
+  .dl-btn {
+    font-size: 11.5px; padding: 7px 14px; border-radius: 7px;
+    border: 1px solid var(--border); background: var(--pill-bg);
+    color: #9aa6b4; transition: all .12s;
+  }
+  .dl-btn:hover { border-color: #3a4554; color: var(--txt-2); }
+  .dl-btn:disabled, .copy-btn:disabled { opacity: .4; cursor: not-allowed; }
+
+  .code-area { flex: 1; overflow: auto; min-height: 0; min-width: 0; position: relative; }
+  pre.code {
+    margin: 0; padding: 18px 20px 60px;
+    font-family: var(--mono); font-size: 12.5px; line-height: 1.65;
+    color: var(--txt-2); white-space: pre; tab-size: 2;
+  }
+  .placeholder { color: var(--txt-faint); }
+  .code-footer {
+    padding: 8px 20px; border-top: 1px solid var(--divider-subtle);
+    font-family: var(--mono); font-size: 11px; color: #5e6a79;
+    display: flex; justify-content: space-between;
+  }
+
+  /* ── Syntax tokens ── */
+  .t-brk { color: #5b6675; }
+  .t-tag { color: #5fb4ff; }
+  .t-attr { color: #7fd4b0; }
+  .t-eq  { color: #5b6675; }
+  .t-val { color: #e0a35e; }
+  .t-txt { color: #c7d0db; }
+  .t-com { color: #566173; }
+  .t-pi  { color: #9a7ad6; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="logo">&lt;/&gt;</div>
+      <div>
+        <div class="title-1">SVG → XML</div>
+        <div class="title-2">A small Python script that does what Android Studio's Vector Asset importer should have done</div>
+      </div>
+    </div>
+    <div class="pill">
+      <span class="dot" id="statusDot"></span>
+      <span id="statusText">No file</span>
+    </div>
+  </header>
+
+  <div class="body">
+    <!-- LEFT: import + preview -->
+    <section class="panel panel-left">
+      <div class="panel-head left">
+        <span class="panel-label">Preview</span>
+        <div class="head-btns">
+          <button class="sm-btn on" id="gridBtn">Grid</button>
+          <button class="sm-btn" id="clearBtn">Clear</button>
+        </div>
+      </div>
+
+      <div class="drop" id="drop">
+        <!-- empty state -->
+        <label class="empty" id="emptyState">
+          <div class="tile">⤥</div>
+          <div>
+            <div class="h">Drop an SVG here</div>
+            <div class="sub">or click to browse · .svg files</div>
+          </div>
+          <span class="choose">Choose file</span>
+          <input type="file" accept=".svg,image/svg+xml" id="fileInput" style="display:none;">
+        </label>
+
+        <!-- loaded state -->
+        <div class="loaded" id="loadedState" style="display:none;">
+          <div class="preview-box grid" id="previewBox"></div>
+          <div class="meta">
+            <span id="dimLabel">— × —</span>
+            <span id="sizeLabel">0 B</span>
+            <span id="nodeLabel">0 nodes</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT: code -->
+    <section class="panel panel-right">
+      <div class="panel-head right">
+        <div class="tabs">
+          <button class="tab on" id="tabSvg">SVG source</button>
+          <button class="tab" id="tabVd">Vector Drawable</button>
+        </div>
+        <div class="head-actions">
+          <button class="dl-btn" id="downloadBtn">Download</button>
+          <button class="copy-btn" id="copyBtn">Copy</button>
+        </div>
+      </div>
+
+      <div class="code-area">
+        <pre class="code" id="code"><span class="placeholder">  Import an SVG to see its markup here.
+  The source appears formatted and color-coded,
+  ready to copy.</span></pre>
+      </div>
+
+      <div class="code-footer">
+        <span id="modeFooter">Ready</span>
+        <span id="lineLabel">—</span>
+      </div>
+    </section>
+  </div>
+
+<script src="svg2vd.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  // ── state ──
+  const state = {
+    raw: "", name: "", bytes: 0,
+    mode: "svg",          // "svg" | "vd"
+    grid: true, dragging: false, copied: false,
+    w: 0, h: 0, nodes: 0,
+    vdXml: null,          // cached Vector Drawable result for the current file
+    vdError: "",
+  };
+  let copyTimer = null;
+
+  // ── element refs ──
+  const $ = (id) => document.getElementById(id);
+  const el = {
+    statusDot: $("statusDot"), statusText: $("statusText"),
+    gridBtn: $("gridBtn"), clearBtn: $("clearBtn"),
+    drop: $("drop"), emptyState: $("emptyState"), loadedState: $("loadedState"),
+    fileInput: $("fileInput"), previewBox: $("previewBox"),
+    dimLabel: $("dimLabel"), sizeLabel: $("sizeLabel"), nodeLabel: $("nodeLabel"),
+    tabSvg: $("tabSvg"), tabVd: $("tabVd"),
+    downloadBtn: $("downloadBtn"), copyBtn: $("copyBtn"),
+    code: $("code"), modeFooter: $("modeFooter"), lineLabel: $("lineLabel"),
+  };
+
+  // ── file loading ──
+  function loadFile(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const raw = String(e.target.result || "");
+      let w = 0, h = 0, nodes = 0;
+      try {
+        const doc = new DOMParser().parseFromString(raw, "image/svg+xml");
+        const svg = doc.querySelector("svg");
+        if (svg) {
+          nodes = svg.querySelectorAll("*").length;
+          const vb = (svg.getAttribute("viewBox") || "").split(/[\s,]+/).map(Number);
+          w = parseFloat(svg.getAttribute("width")) || (vb.length === 4 ? vb[2] : 0);
+          h = parseFloat(svg.getAttribute("height")) || (vb.length === 4 ? vb[3] : 0);
+        }
+      } catch (err) { /* ignore */ }
+      state.raw = raw; state.name = file.name; state.bytes = file.size;
+      state.w = w; state.h = h; state.nodes = nodes;
+      state.copied = false; state.vdXml = null; state.vdError = "";
+      render();
+    };
+    reader.readAsText(file);
+  }
+
+  // ── SVG source: client-side pretty-print (per the design spec) ──
+  function formatXml(xml) {
+    if (!xml) return "";
+    let s = xml.replace(/>\s*</g, "><").trim();
+    const out = [];
+    let pad = 0;
+    s.split(/(<[^>]+>)/).filter((t) => t.trim().length).forEach((tok) => {
+      if (/^<\//.test(tok)) pad = Math.max(pad - 1, 0);
+      out.push("  ".repeat(pad) + tok.trim());
+      if (/^<[^!?\/][^>]*[^\/]>$/.test(tok) && !/^<(\?|!)/.test(tok)) pad++;
+    });
+    return out.join("\n");
+  }
+
+  // ── Vector Drawable: ported from svg2vd.py, runs in your browser (svg2vd.js) ──
+  // Synchronous and cached per loaded file.
+  function ensureVd() {
+    if (!state.raw || state.vdXml !== null || state.vdError) return;
+    try {
+      state.vdXml = window.svgToVd(state.raw);
+    } catch (err) {
+      state.vdError = (err && err.message) || "Conversion failed.";
+      state.vdXml = null;
+    }
+  }
+
+  // The code currently shown in the code panel (used for copy + line count).
+  function currentCode() {
+    if (!state.raw) return "";
+    if (state.mode === "vd") return state.vdXml || "";
+    return formatXml(state.raw);
+  }
+
+  // ── syntax highlighting → safe HTML ──
+  function esc(s) {
+    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+  function span(cls, text) {
+    return cls ? '<span class="' + cls + '">' + esc(text) + "</span>" : esc(text);
+  }
+  function highlight(code) {
+    const lines = code.split("\n");
+    const html = [];
+    const tokRe = /(<\/?)([a-zA-Z][\w:.-]*)|([a-zA-Z_:][\w:.\-]*)=("[^"]*"|'[^']*')|(\/?>)|([^<>="']+)/g;
+    lines.forEach((line) => {
+      let parts = "";
+      if (/^\s*<!--/.test(line)) {
+        parts = span("t-com", line);
+      } else if (/^\s*<\?/.test(line)) {
+        parts = span("t-pi", line);
+      } else {
+        const lead = line.match(/^\s*/)[0];
+        parts += esc(lead);
+        const rest = line.slice(lead.length);
+        let m;
+        tokRe.lastIndex = 0;
+        while ((m = tokRe.exec(rest)) !== null) {
+          if (m[1]) { parts += span("t-brk", m[1]) + span("t-tag", m[2]); }
+          else if (m[3]) { parts += span("t-attr", m[3]) + span("t-eq", "=") + span("t-val", m[4]); }
+          else if (m[5]) { parts += span("t-brk", m[5]); }
+          else if (m[6]) { parts += span("t-txt", m[6]); }
+        }
+      }
+      html.push(parts);
+    });
+    return html.join("\n");
+  }
+
+  // ── preview painting ──
+  function paintPreview() {
+    const box = el.previewBox;
+    if (!state.raw) { box.innerHTML = ""; return; }
+    box.innerHTML = state.raw;
+    const svg = box.querySelector("svg");
+    if (svg) {
+      svg.removeAttribute("width");
+      svg.removeAttribute("height");
+      svg.style.width = "100%";
+      svg.style.height = "100%";
+      svg.style.display = "block";
+    }
+  }
+
+  // ── render ──
+  function render() {
+    const has = !!state.raw;
+
+    // make sure the Vector Drawable is computed before we read it
+    if (has && state.mode === "vd") ensureVd();
+
+    // header status
+    el.statusDot.classList.toggle("on", has);
+    el.statusText.textContent = has ? state.name : "No file";
+
+    // grid button
+    el.gridBtn.classList.toggle("on", state.grid);
+
+    // empty vs loaded
+    el.emptyState.style.display = has ? "none" : "";
+    el.loadedState.style.display = has ? "" : "none";
+    el.drop.classList.toggle("dragging", state.dragging);
+
+    if (has) {
+      el.previewBox.classList.toggle("grid", state.grid);
+      paintPreview();
+      el.dimLabel.textContent = (state.w && state.h)
+        ? Math.round(state.w) + " × " + Math.round(state.h)
+        : "— × —";
+      el.sizeLabel.textContent = state.bytes
+        ? (state.bytes < 1024 ? state.bytes + " B" : (state.bytes / 1024).toFixed(1) + " KB")
+        : "0 B";
+      el.nodeLabel.textContent = state.nodes + " nodes";
+    }
+
+    // tabs
+    el.tabSvg.classList.toggle("on", state.mode === "svg");
+    el.tabVd.classList.toggle("on", state.mode === "vd");
+
+    // copy button
+    el.copyBtn.classList.toggle("copied", state.copied);
+    el.copyBtn.textContent = state.copied ? "✓ Copied" : "Copy";
+
+    // download / copy availability (off while empty or on a conversion error)
+    const hasCode = !!currentCode();
+    el.downloadBtn.disabled = !hasCode;
+    el.copyBtn.disabled = !hasCode;
+
+    // code area
+    if (!has) {
+      el.code.innerHTML = '<span class="placeholder">  Import an SVG to see its markup here.\n'
+        + "  The source appears formatted and color-coded,\n  ready to copy.</span>";
+      el.modeFooter.textContent = "Ready";
+      el.lineLabel.textContent = "—";
+      return;
+    }
+
+    if (state.mode === "vd" && state.vdError) {
+      el.code.innerHTML = '<span class="t-com">  ' + esc(state.vdError) + "</span>";
+      el.modeFooter.textContent = "Android Vector Drawable";
+      el.lineLabel.textContent = "—";
+      return;
+    }
+
+    const code = currentCode();
+    el.code.innerHTML = highlight(code);
+    el.modeFooter.textContent = state.mode === "vd"
+      ? "Android Vector Drawable" : "Formatted SVG source";
+    el.lineLabel.textContent = (code ? code.split("\n").length : 0) + " lines";
+  }
+
+  // ── interactions ──
+  el.fileInput.addEventListener("change", (e) => {
+    loadFile(e.target.files && e.target.files[0]);
+  });
+
+  el.drop.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    if (!state.dragging) { state.dragging = true; render(); }
+  });
+  el.drop.addEventListener("dragleave", (e) => {
+    e.preventDefault();
+    state.dragging = false; render();
+  });
+  el.drop.addEventListener("drop", (e) => {
+    e.preventDefault();
+    state.dragging = false;
+    const f = e.dataTransfer.files && e.dataTransfer.files[0];
+    render();
+    if (f) loadFile(f);
+  });
+
+  el.gridBtn.addEventListener("click", () => { state.grid = !state.grid; render(); });
+  el.clearBtn.addEventListener("click", () => {
+    state.raw = ""; state.name = ""; state.bytes = 0;
+    state.w = 0; state.h = 0; state.nodes = 0;
+    state.copied = false; state.vdXml = null; state.vdError = "";
+    el.fileInput.value = "";
+    render();
+  });
+
+  el.tabSvg.addEventListener("click", () => {
+    state.mode = "svg"; state.copied = false; render();
+  });
+  el.tabVd.addEventListener("click", () => {
+    state.mode = "vd"; state.copied = false; render();
+  });
+
+  el.copyBtn.addEventListener("click", () => {
+    const code = currentCode();
+    if (!code) return;
+    if (navigator.clipboard) navigator.clipboard.writeText(code);
+    state.copied = true; render();
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => { state.copied = false; render(); }, 1600);
+  });
+
+  el.downloadBtn.addEventListener("click", () => {
+    const code = currentCode();
+    if (!code) return;
+    const isVd = state.mode === "vd";
+    const base = (state.name || "image").replace(/\.svg$/i, "");
+    const ext = isVd ? ".xml" : ".svg";
+    const mime = isVd ? "application/xml" : "image/svg+xml";
+    const blob = new Blob([code], { type: mime + ";charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = base + ext;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

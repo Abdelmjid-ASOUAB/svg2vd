@@ -8,6 +8,13 @@ producing broken <group><clip-path> blocks with no gradient. This script reads
 the SVG's <linearGradient> and <mask> definitions directly and emits the
 correct <aapt:attr><gradient> blocks Android needs.
 
+VectorDrawable only supports <path>, so basic shapes (<circle>, <ellipse>,
+<rect>, <line>, <polygon>, <polyline>) are converted to equivalent path data
+instead of being silently dropped.
+
+Note: element-level transforms are not applied — coordinates are taken as-is,
+matching how <path> elements are already handled.
+
 Usage:
     python svg2vd.py input.svg                 # writes input.xml next to it
     python svg2vd.py input.svg output.xml
@@ -26,6 +33,10 @@ SVG_NS = "http://www.w3.org/2000/svg"
 NS = {"svg": SVG_NS}
 
 NUM_RE = re.compile(r"-?\d*\.?\d+(?:[eE][+-]?\d+)?")
+
+# Basic SVG shapes that VectorDrawable can't render directly; we convert
+# each to <path> data so they survive the conversion.
+SHAPE_TAGS = ("circle", "ellipse", "rect", "line", "polygon", "polyline")
 
 
 # ───────────────────────── helpers ──────────────────────────
@@ -106,6 +117,92 @@ def bake_color(base_hex, opacity):
         s = "000000"
     alpha = max(0, min(255, int(round(float(opacity) * 255))))
     return f"#{alpha:02X}{s.upper()}"
+
+
+# ──────────────────── shape → path conversion ────────────────────
+
+def _num(elem, name, default=0.0):
+    """Read a numeric attribute, tolerating units/garbage; default on failure."""
+    raw = elem.get(name)
+    if raw is None:
+        return None if default is None else float(default)
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        m = NUM_RE.search(str(raw))
+        return float(m.group(0)) if m else (None if default is None else float(default))
+
+
+def _ellipse_path(cx, cy, rx, ry):
+    """Path data for an ellipse, drawn as two half-arcs (matches SVG exactly)."""
+    return (f"M{cx - rx} {cy}"
+            f"a{rx} {ry} 0 1 0 {2 * rx} 0"
+            f"a{rx} {ry} 0 1 0 {-2 * rx} 0Z")
+
+
+def _points_to_path(points_str, close):
+    """Path data for a polyline/polygon 'points' string."""
+    nums = NUM_RE.findall(points_str or "")
+    if len(nums) < 4:
+        return None
+    pairs = [(nums[i], nums[i + 1]) for i in range(0, len(nums) - 1, 2)]
+    d = f"M{pairs[0][0]} {pairs[0][1]}"
+    d += "".join(f"L{x} {y}" for x, y in pairs[1:])
+    if close:
+        d += "Z"
+    return d
+
+
+def shape_to_path_data(elem, tag):
+    """Convert a basic SVG shape element to equivalent path data, or None."""
+    if tag == "circle":
+        r = _num(elem, "r")
+        if not r or r <= 0:
+            return None
+        return _ellipse_path(_num(elem, "cx"), _num(elem, "cy"), r, r)
+
+    if tag == "ellipse":
+        rx, ry = _num(elem, "rx"), _num(elem, "ry")
+        if not rx or not ry or rx <= 0 or ry <= 0:
+            return None
+        return _ellipse_path(_num(elem, "cx"), _num(elem, "cy"), rx, ry)
+
+    if tag == "rect":
+        x, y = _num(elem, "x"), _num(elem, "y")
+        w, h = _num(elem, "width"), _num(elem, "height")
+        if w <= 0 or h <= 0:
+            return None
+        rx, ry = _num(elem, "rx", None), _num(elem, "ry", None)
+        if rx is None and ry is None:
+            rx = ry = 0.0
+        elif rx is None:
+            rx = ry
+        elif ry is None:
+            ry = rx
+        rx = max(0.0, min(rx, w / 2))
+        ry = max(0.0, min(ry, h / 2))
+        if rx == 0 and ry == 0:
+            return f"M{x} {y}h{w}v{h}h{-w}Z"
+        # Rounded rectangle, clockwise from the top-left straight edge.
+        return (f"M{x + rx} {y}"
+                f"h{w - 2 * rx}"
+                f"a{rx} {ry} 0 0 1 {rx} {ry}"
+                f"v{h - 2 * ry}"
+                f"a{rx} {ry} 0 0 1 {-rx} {ry}"
+                f"h{-(w - 2 * rx)}"
+                f"a{rx} {ry} 0 0 1 {-rx} {-ry}"
+                f"v{-(h - 2 * ry)}"
+                f"a{rx} {ry} 0 0 1 {rx} {-ry}"
+                f"Z")
+
+    if tag == "line":
+        return (f"M{_num(elem, 'x1')} {_num(elem, 'y1')}"
+                f"L{_num(elem, 'x2')} {_num(elem, 'y2')}")
+
+    if tag in ("polygon", "polyline"):
+        return _points_to_path(elem.get("points"), close=(tag == "polygon"))
+
+    return None
 
 
 # ───────────────────────── parsing ──────────────────────────
@@ -189,9 +286,10 @@ def emit_gradient_block(grad, base_color_hex=None, indent="    "):
     return "\n".join(lines)
 
 
-def emit_path(elem, gradients, mask_ctx=None):
-    """Convert a single SVG <path> to a VectorDrawable <path> string."""
-    d = elem.get("d")
+def emit_path(elem, gradients, mask_ctx=None, d_override=None):
+    """Convert a single SVG <path> (or shape-derived path data) to a
+    VectorDrawable <path> string."""
+    d = d_override if d_override is not None else elem.get("d")
     if not d:
         return None
     d = round_path_data(d)
@@ -257,15 +355,31 @@ def walk(elem, gradients, masks, out_paths):
             out_paths.append(s)
         return
 
+    if tag in SHAPE_TAGS:
+        pd = shape_to_path_data(elem, tag)
+        if pd:
+            s = emit_path(elem, gradients, d_override=pd)
+            if s:
+                out_paths.append(s)
+        return
+
     if tag == "g":
         mid = url_id(elem.get("mask"))
         if mid and mid in masks:
-            # Group is a mask renderer — emit each child path with the gradient baked in
+            # Group is a mask renderer — emit each child (path or shape) with
+            # the gradient baked in.
             for child in elem:
-                if child.tag.split("}")[-1] == "path":
+                ctag = child.tag.split("}")[-1]
+                if ctag == "path":
                     s = emit_path(child, gradients, mask_ctx=masks[mid])
-                    if s:
-                        out_paths.append(s)
+                elif ctag in SHAPE_TAGS:
+                    pd = shape_to_path_data(child, ctag)
+                    s = emit_path(child, gradients, mask_ctx=masks[mid],
+                                  d_override=pd) if pd else None
+                else:
+                    s = None
+                if s:
+                    out_paths.append(s)
             return
         for child in elem:
             walk(child, gradients, masks, out_paths)
@@ -287,14 +401,12 @@ def get_dimensions(root):
     return round_num(width), round_num(height), round_num(vb[2]), round_num(vb[3])
 
 
-def convert(svg_path: Path, xml_path: Path):
-    try:
-        tree = ET.parse(svg_path)
-    except ET.ParseError as e:
-        print(f"✗ {svg_path}: parse error — {e}", file=sys.stderr)
-        return False
-    root = tree.getroot()
+def build_vector_xml(root):
+    """Core conversion: an SVG ElementTree root → (VectorDrawable XML string, stats).
 
+    Shared by both the CLI (file in/out) and the web app (string in/out) so the
+    exact same engine — gradients, masks, shape→path — drives every output.
+    """
     gradients = parse_gradients(root)
     masks = parse_masks(root, gradients)
     width, height, vb_w, vb_h = get_dimensions(root)
@@ -315,12 +427,40 @@ def convert(svg_path: Path, xml_path: Path):
         f'{body}\n\n'
         f'</vector>\n'
     )
+    stats = {
+        "gradients": len(gradients),
+        "masks": len(masks),
+        "paths": len(out_paths),
+    }
+    return output, stats
+
+
+def svg_to_vd(svg_text: str) -> str:
+    """Convert an SVG document (as a string) to VectorDrawable XML (as a string).
+
+    Raises xml.etree.ElementTree.ParseError if the SVG is not well-formed.
+    """
+    root = ET.fromstring(svg_text)
+    output, _ = build_vector_xml(root)
+    return output
+
+
+def convert(svg_path: Path, xml_path: Path):
+    try:
+        tree = ET.parse(svg_path)
+    except ET.ParseError as e:
+        print(f"✗ {svg_path}: parse error — {e}", file=sys.stderr)
+        return False
+    root = tree.getroot()
+
+    output, stats = build_vector_xml(root)
 
     xml_path.parent.mkdir(parents=True, exist_ok=True)
     xml_path.write_text(output, encoding="utf-8")
     print(
         f"✓ {svg_path.name} → {xml_path}  "
-        f"(gradients: {len(gradients)}, masks: {len(masks)}, paths: {len(out_paths)})"
+        f"(gradients: {stats['gradients']}, masks: {stats['masks']}, "
+        f"paths: {stats['paths']})"
     )
     return True
 

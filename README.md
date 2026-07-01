@@ -6,6 +6,18 @@ A small Python script that does what Android Studio's *Vector Asset* importer sh
 
 ---
 
+## Try it in your browser
+
+**→ https://abdelmjid-asouab.github.io/svg2vd/**
+
+Drop in an SVG to preview it and read its markup — either the formatted source or the
+Android VectorDrawable conversion — then copy or download the result. Everything runs
+locally in the browser (no upload). The conversion is a JavaScript port of `svg2vd.py`
+(in [`docs/svg2vd.js`](docs/svg2vd.js)) and is tested to produce **byte-identical**
+output to the Python CLI below, so the web app and the command line always agree.
+
+---
+
 ## The problem
 
 When you export an icon from Figma and import it into Android Studio via **New → Vector Asset → Local file (SVG)**, any SVG `<mask>` is silently dropped. Figma uses masks to create gradient fade effects, so the imported XML ends up with a broken `<group><clip-path>` block and a flat fill color:
