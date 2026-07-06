@@ -325,19 +325,42 @@
     return gradients;
   }
 
+  // Return {mask_id: descriptor} describing how each mask maps to VectorDrawable.
+  //   * fade mask → {gradient_id} — content is a gradient fill; baked into the
+  //     masked path as a soft alpha ramp (emitPath Case A).
+  //   * clip mask → {clip: pathData} — content is one or more solid shapes;
+  //     masked children are hard-clipped to their union via <group><clip-path>.
+  // A gradient fill anywhere in the mask wins (fade takes priority).
   function parseMasks(root, gradients) {
     var masks = {};
     descendantsByTagNS(root, "mask").forEach(function (m) {
       var mid = m.getAttribute("id");
       if (!mid) return;
-      var paths = descendantsByTagNS(m, "path");
-      for (var i = 0; i < paths.length; i++) {
-        var fill = getAttrOrStyle(paths[i], "fill");
-        var gid = urlId(fill);
+      var clipParts = [];
+      var gradientId = null;
+      var kids = m.getElementsByTagName("*");
+      for (var i = 0; i < kids.length; i++) {
+        var child = kids[i];
+        var ctag = localName(child);
+        var d = null;
+        if (ctag === "path") {
+          d = child.getAttribute("d");
+        } else if (SHAPE_TAGS.indexOf(ctag) !== -1) {
+          d = shapeToPathData(child, ctag);
+        } else {
+          continue;
+        }
+        var gid = urlId(getAttrOrStyle(child, "fill"));
         if (gid && Object.prototype.hasOwnProperty.call(gradients, gid)) {
-          masks[mid] = { gradient_id: gid };
+          gradientId = gid;
           break;
         }
+        if (d) clipParts.push(roundPathData(d));
+      }
+      if (gradientId) {
+        masks[mid] = { gradient_id: gradientId };
+      } else if (clipParts.length) {
+        masks[mid] = { clip: clipParts.join("") };
       }
     });
     return masks;
@@ -424,6 +447,22 @@
     return "  <path\n" + attrs.join("\n") + "/>";
   }
 
+  // Wrap already-emitted <path> strings in a <group> that hard-clips them to
+  // `clipD` — the VectorDrawable stand-in for a solid SVG clip mask. Without it
+  // masked children render past the mask boundary.
+  function emitClipGroup(clipD, innerPaths) {
+    var lines = [
+      "  <group>",
+      '    <clip-path android:pathData="' + clipD + '"/>',
+    ];
+    innerPaths.forEach(function (s) {
+      // Nest each emitted path by indenting two more spaces.
+      lines.push(s.split("\n").map(function (ln) { return "  " + ln; }).join("\n"));
+    });
+    lines.push("  </group>");
+    return lines.join("\n");
+  }
+
   // ───────────────────────── walk ─────────────────────────
 
   function walk(el, gradients, masks, outPaths) {
@@ -449,17 +488,29 @@
     if (tag === "g") {
       var mid = urlId(el.getAttribute("mask"));
       if (mid && Object.prototype.hasOwnProperty.call(masks, mid)) {
-        elementChildren(el).forEach(function (child) {
-          var ctag = localName(child);
-          var s = null;
-          if (ctag === "path") {
-            s = emitPath(child, gradients, masks[mid]);
-          } else if (SHAPE_TAGS.indexOf(ctag) !== -1) {
-            var cpd = shapeToPathData(child, ctag);
-            s = cpd ? emitPath(child, gradients, masks[mid], cpd) : null;
-          }
-          if (s) outPaths.push(s);
-        });
+        var mctx = masks[mid];
+        if (Object.prototype.hasOwnProperty.call(mctx, "gradient_id")) {
+          // Fade mask — bake the gradient into each masked child.
+          elementChildren(el).forEach(function (child) {
+            var ctag = localName(child);
+            var s = null;
+            if (ctag === "path") {
+              s = emitPath(child, gradients, mctx);
+            } else if (SHAPE_TAGS.indexOf(ctag) !== -1) {
+              var cpd = shapeToPathData(child, ctag);
+              s = cpd ? emitPath(child, gradients, mctx, cpd) : null;
+            }
+            if (s) outPaths.push(s);
+          });
+        } else {
+          // Clip mask — hard-clip the masked subtree via <group><clip-path>.
+          // Recurse so nested groups/shapes are preserved.
+          var inner = [];
+          elementChildren(el).forEach(function (child) {
+            walk(child, gradients, masks, inner);
+          });
+          if (inner.length) outPaths.push(emitClipGroup(mctx.clip, inner));
+        }
         return;
       }
       elementChildren(el).forEach(function (child) {

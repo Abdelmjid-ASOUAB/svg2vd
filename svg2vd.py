@@ -239,18 +239,43 @@ def parse_gradients(root):
 
 
 def parse_masks(root, gradients):
-    """Return {mask_id: {gradient_id}} for masks whose content uses a gradient fill."""
+    """Return {mask_id: descriptor} describing how each mask maps to VectorDrawable.
+
+    Two kinds are recognised:
+      * fade mask → {"gradient_id": gid} — content is a gradient fill; the fill is
+        baked into the masked path as a soft alpha ramp (see emit_path Case A).
+      * clip mask → {"clip": path_data} — content is one or more solid shapes.
+        Android has no soft mask, so the masked children are hard-clipped to the
+        union of those shapes via <group><clip-path> (see emit_clip_group).
+
+    A gradient fill anywhere in the mask wins (fade takes priority), matching the
+    Figma export idiom where fade masks hold a single gradient path.
+    """
     masks = {}
     for m in root.iter(f"{{{SVG_NS}}}mask"):
         mid = m.get("id")
         if not mid:
             continue
-        for p in m.iter(f"{{{SVG_NS}}}path"):
-            fill = get_attr_or_style(p, "fill")
-            gid = url_id(fill)
+        clip_parts = []
+        gradient_id = None
+        for child in m.iter():
+            ctag = child.tag.split("}")[-1] if "}" in child.tag else child.tag
+            if ctag == "path":
+                d = child.get("d")
+            elif ctag in SHAPE_TAGS:
+                d = shape_to_path_data(child, ctag)
+            else:
+                continue
+            gid = url_id(get_attr_or_style(child, "fill"))
             if gid and gid in gradients:
-                masks[mid] = {"gradient_id": gid}
+                gradient_id = gid
                 break
+            if d:
+                clip_parts.append(round_path_data(d))
+        if gradient_id:
+            masks[mid] = {"gradient_id": gradient_id}
+        elif clip_parts:
+            masks[mid] = {"clip": "".join(clip_parts)}
     return masks
 
 
@@ -340,6 +365,22 @@ def emit_path(elem, gradients, mask_ctx=None, d_override=None):
     return "  <path\n" + "\n".join(attrs) + "/>"
 
 
+def emit_clip_group(clip_d, inner_paths):
+    """Wrap already-emitted <path> strings in a <group> that hard-clips them to
+    `clip_d`. This is the VectorDrawable stand-in for a solid SVG clip mask —
+    without it the masked children (e.g. streaks that overrun their container)
+    render past the mask boundary."""
+    lines = [
+        "  <group>",
+        f'    <clip-path android:pathData="{clip_d}"/>',
+    ]
+    for s in inner_paths:
+        # Nest each emitted path under the group by indenting two more spaces.
+        lines.append("\n".join("  " + ln for ln in s.split("\n")))
+    lines.append("  </group>")
+    return "\n".join(lines)
+
+
 # ───────────────────────── walk ──────────────────────────
 
 def walk(elem, gradients, masks, out_paths):
@@ -366,20 +407,30 @@ def walk(elem, gradients, masks, out_paths):
     if tag == "g":
         mid = url_id(elem.get("mask"))
         if mid and mid in masks:
-            # Group is a mask renderer — emit each child (path or shape) with
-            # the gradient baked in.
-            for child in elem:
-                ctag = child.tag.split("}")[-1]
-                if ctag == "path":
-                    s = emit_path(child, gradients, mask_ctx=masks[mid])
-                elif ctag in SHAPE_TAGS:
-                    pd = shape_to_path_data(child, ctag)
-                    s = emit_path(child, gradients, mask_ctx=masks[mid],
-                                  d_override=pd) if pd else None
-                else:
-                    s = None
-                if s:
-                    out_paths.append(s)
+            mctx = masks[mid]
+            if "gradient_id" in mctx:
+                # Fade mask — emit each child (path or shape) with the gradient
+                # baked into it as a soft alpha ramp.
+                for child in elem:
+                    ctag = child.tag.split("}")[-1]
+                    if ctag == "path":
+                        s = emit_path(child, gradients, mask_ctx=mctx)
+                    elif ctag in SHAPE_TAGS:
+                        pd = shape_to_path_data(child, ctag)
+                        s = emit_path(child, gradients, mask_ctx=mctx,
+                                      d_override=pd) if pd else None
+                    else:
+                        s = None
+                    if s:
+                        out_paths.append(s)
+            else:
+                # Clip mask — hard-clip the masked subtree to the mask shape via
+                # a <group><clip-path>. Recurse so nested groups/shapes are kept.
+                inner = []
+                for child in elem:
+                    walk(child, gradients, masks, inner)
+                if inner:
+                    out_paths.append(emit_clip_group(mctx["clip"], inner))
             return
         for child in elem:
             walk(child, gradients, masks, out_paths)
