@@ -250,8 +250,8 @@
     <section class="panel panel-right">
       <div class="panel-head right">
         <div class="tabs">
-          <button class="tab on" id="tabSvg">SVG source</button>
-          <button class="tab" id="tabVd">Vector Drawable</button>
+          <button class="tab" id="tabSvg">SVG source</button>
+          <button class="tab on" id="tabVd">Vector Drawable</button>
         </div>
         <div class="head-actions">
           <button class="dl-btn" id="downloadBtn">Download</button>
@@ -280,7 +280,7 @@
   // ── state ──
   const state = {
     raw: "", name: "", bytes: 0,
-    mode: "svg",          // "svg" | "vd"
+    mode: "vd",           // "vd" | "svg" — Vector Drawable is the point of the tool
     grid: true, dragging: false, copied: false,
     w: 0, h: 0, nodes: 0,
     vdXml: null,          // cached Vector Drawable result for the current file

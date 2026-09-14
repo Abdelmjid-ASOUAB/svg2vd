@@ -93,6 +93,7 @@ Output filenames keep the SVG stem (`Leading_Icon.svg` → `Leading_Icon.xml`). 
 |---|---|
 | `<linearGradient>` used as direct fill | `<aapt:attr><gradient>` with stop colors |
 | `<mask>` with gradient + `<g mask="...">` | `<aapt:attr><gradient>` — base color from underlying path, alpha from mask stops |
+| Figma inner shadow (`<filter>` with `feOffset` + `feGaussianBlur`) | Eight overlapping `<aapt:attr><gradient>` layers, one per direction around the outline |
 | Plain `fill="#xxx"` | `android:fillColor="#FFxxxxxx"` |
 | Stroke-only paths (`stroke` + no `fill`) | `fillColor="#00000000"` + `strokeColor` + `strokeWidth` |
 | `fill-rule="evenodd"` | `android:fillType="evenOdd"` |
@@ -172,7 +173,24 @@ If you need to support lower API levels, rasterize gradient-heavy icons as PNGs 
 Currently **not** supported:
 
 - `<radialGradient>` — Android supports `android:type="radial"`, but the script doesn't emit it yet
-- `<text>`, `<use>`, `<image>`, `<filter>` — these have no clean `VectorDrawable` equivalent
+- `<text>`, `<use>`, `<image>` — these have no clean `VectorDrawable` equivalent
+- `<filter>` — only the Figma inner-shadow idiom is handled, and only as an
+  approximation. VectorDrawable has no filters, so the rim is decomposed by
+  direction: eight copies of the shape, each filled with a linear gradient
+  running from transparent (`reach` inside) to the shadow colour at the
+  outline's extreme in that direction. How dark each direction goes follows the
+  filter itself — an edge is shadowed in proportion to how far the offset copy
+  has slid off it, softened by the blur.
+
+  Measured against a numerical render of the real filter, this tracks a convex
+  shape to ~6% mean error with neighbouring pixels within ~2 colour levels of
+  each other (the real filter's own figure is 1.9), so there is no visible
+  banding. Concave shapes with interior holes are looser — ~19% on the test
+  icon's key — because directional layers key off the outline's extremes and
+  cannot rim an inner hole or a notch.
+
+  Drop shadows (`feDropShadow`, or an offset shadow composited outside the
+  shape) are still dropped
 - SVG transforms on individual paths (`transform="matrix(...)"`) — wrap in `<g>` in Figma instead
 
 Issues and pull requests welcome.

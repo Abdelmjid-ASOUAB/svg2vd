@@ -22,8 +22,53 @@
   var NUM_RE = /-?\d*\.?\d+(?:[eE][+-]?\d+)?/;
 
   var SHAPE_TAGS = ["circle", "ellipse", "rect", "line", "polygon", "polyline"];
-  var SKIP_TAGS = ["mask", "defs", "clipPath", "linearGradient",
-                   "radialGradient", "stop", "title", "desc", "metadata"];
+
+  // SVG/CSS named colours. Without this table a fill like `white` fell through
+  // to the "unknown colour" branch and was emitted as black.
+  var NAMED_COLORS = {
+    aliceblue: "F0F8FF", antiquewhite: "FAEBD7", aqua: "00FFFF", aquamarine: "7FFFD4",
+    azure: "F0FFFF", beige: "F5F5DC", bisque: "FFE4C4", black: "000000",
+    blanchedalmond: "FFEBCD", blue: "0000FF", blueviolet: "8A2BE2", brown: "A52A2A",
+    burlywood: "DEB887", cadetblue: "5F9EA0", chartreuse: "7FFF00", chocolate: "D2691E",
+    coral: "FF7F50", cornflowerblue: "6495ED", cornsilk: "FFF8DC", crimson: "DC143C",
+    cyan: "00FFFF", darkblue: "00008B", darkcyan: "008B8B", darkgoldenrod: "B8860B",
+    darkgray: "A9A9A9", darkgreen: "006400", darkgrey: "A9A9A9", darkkhaki: "BDB76B",
+    darkmagenta: "8B008B", darkolivegreen: "556B2F", darkorange: "FF8C00",
+    darkorchid: "9932CC", darkred: "8B0000", darksalmon: "E9967A", darkseagreen: "8FBC8F",
+    darkslateblue: "483D8B", darkslategray: "2F4F4F", darkslategrey: "2F4F4F",
+    darkturquoise: "00CED1", darkviolet: "9400D3", deeppink: "FF1493",
+    deepskyblue: "00BFFF", dimgray: "696969", dimgrey: "696969", dodgerblue: "1E90FF",
+    firebrick: "B22222", floralwhite: "FFFAF0", forestgreen: "228B22", fuchsia: "FF00FF",
+    gainsboro: "DCDCDC", ghostwhite: "F8F8FF", gold: "FFD700", goldenrod: "DAA520",
+    gray: "808080", green: "008000", greenyellow: "ADFF2F", grey: "808080",
+    honeydew: "F0FFF0", hotpink: "FF69B4", indianred: "CD5C5C", indigo: "4B0082",
+    ivory: "FFFFF0", khaki: "F0E68C", lavender: "E6E6FA", lavenderblush: "FFF0F5",
+    lawngreen: "7CFC00", lemonchiffon: "FFFACD", lightblue: "ADD8E6", lightcoral: "F08080",
+    lightcyan: "E0FFFF", lightgoldenrodyellow: "FAFAD2", lightgray: "D3D3D3",
+    lightgreen: "90EE90", lightgrey: "D3D3D3", lightpink: "FFB6C1", lightsalmon: "FFA07A",
+    lightseagreen: "20B2AA", lightskyblue: "87CEFA", lightslategray: "778899",
+    lightslategrey: "778899", lightsteelblue: "B0C4DE", lightyellow: "FFFFE0",
+    lime: "00FF00", limegreen: "32CD32", linen: "FAF0E6", magenta: "FF00FF",
+    maroon: "800000", mediumaquamarine: "66CDAA", mediumblue: "0000CD",
+    mediumorchid: "BA55D3", mediumpurple: "9370DB", mediumseagreen: "3CB371",
+    mediumslateblue: "7B68EE", mediumspringgreen: "00FA9A", mediumturquoise: "48D1CC",
+    mediumvioletred: "C71585", midnightblue: "191970", mintcream: "F5FFFA",
+    mistyrose: "FFE4E1", moccasin: "FFE4B5", navajowhite: "FFDEAD", navy: "000080",
+    oldlace: "FDF5E6", olive: "808000", olivedrab: "6B8E23", orange: "FFA500",
+    orangered: "FF4500", orchid: "DA70D6", palegoldenrod: "EEE8AA", palegreen: "98FB98",
+    paleturquoise: "AFEEEE", palevioletred: "DB7093", papayawhip: "FFEFD5",
+    peachpuff: "FFDAB9", peru: "CD853F", pink: "FFC0CB", plum: "DDA0DD",
+    powderblue: "B0E0E6", purple: "800080", rebeccapurple: "663399", red: "FF0000",
+    rosybrown: "BC8F8F", royalblue: "4169E1", saddlebrown: "8B4513", salmon: "FA8072",
+    sandybrown: "F4A460", seagreen: "2E8B57", seashell: "FFF5EE", sienna: "A0522D",
+    silver: "C0C0C0", skyblue: "87CEEB", slateblue: "6A5ACD", slategray: "708090",
+    slategrey: "708090", snow: "FFFAFA", springgreen: "00FF7F", steelblue: "4682B4",
+    tan: "D2B48C", teal: "008080", thistle: "D8BFD8", tomato: "FF6347",
+    turquoise: "40E0D0", violet: "EE82EE", wheat: "F5DEB3", white: "FFFFFF",
+    whitesmoke: "F5F5F5", yellow: "FFFF00", yellowgreen: "9ACD32",
+  };
+  var SKIP_TAGS = ["mask", "defs", "clipPath", "linearGradient", "radialGradient",
+                   "stop", "filter", "title", "desc", "metadata"];
 
   // ───────────────────────── rounding (Python parity) ─────────────────────────
 
@@ -155,14 +200,47 @@
     return Math.max(0, Math.min(255, a));
   }
 
+  // Resolve a named colour or rgb()/rgba() function to ["RRGGBB", alpha].
+  // Returns null if the value is not one of those forms (hex is handled by the
+  // caller, which has its own legacy #AARRGGBB rule).
+  function resolveColor(colorStr) {
+    var s = String(colorStr === null || colorStr === undefined ? "" : colorStr).trim();
+    if (!s) return null;
+    var m = s.match(/^rgba?\(([^)]*)\)\s*$/i);
+    if (m) {
+      var parts = m[1].trim().split(/[,\s/]+/).filter(function (x) { return x !== ""; });
+      if (parts.length < 3) return null;
+      var rgb = [];
+      for (var i = 0; i < 3; i++) {
+        var v = parts[i];
+        var n = v.slice(-1) === "%"
+          ? roundHalfEvenInt(parseFloat(v.slice(0, -1)) * 255 / 100)
+          : roundHalfEvenInt(parseFloat(v));
+        if (Number.isNaN(n)) return null;
+        rgb.push(Math.max(0, Math.min(255, n)));
+      }
+      var alpha = 1.0;
+      if (parts.length >= 4) {
+        var a = parts[3];
+        alpha = a.slice(-1) === "%" ? parseFloat(a.slice(0, -1)) / 100 : parseFloat(a);
+        if (Number.isNaN(alpha)) return null;
+        alpha = Math.max(0, Math.min(1, alpha));
+      }
+      return [rgb.map(pad2Hex).join(""), alpha];
+    }
+    var hex6 = Object.prototype.hasOwnProperty.call(NAMED_COLORS, s.toLowerCase())
+      ? NAMED_COLORS[s.toLowerCase()]
+      : null;
+    return hex6 ? [hex6, 1.0] : null;
+  }
+
   function toAndroidColor(colorStr, opacity) {
     if (opacity === undefined) opacity = 1.0;
     if (colorStr === null || colorStr === undefined) return null;
-    if (String(colorStr).trim().toLowerCase() === "none" || String(colorStr).trim() === "") {
-      if (String(colorStr).trim() === "") return null;
-    }
-    if (!colorStr || String(colorStr).trim().toLowerCase() === "none") return null;
     var s = String(colorStr).trim();
+    if (s === "" || s.toLowerCase() === "none" || s.toLowerCase() === "transparent") {
+      return null;
+    }
     if (s.charAt(0) === "#") {
       var hex = s.slice(1);
       if (hex.length === 3) {
@@ -175,18 +253,155 @@
         return "#" + hex.toUpperCase();
       }
     }
-    // Named colors / rgb() — fallback to black with opacity
-    return "#" + pad2Hex(clampAlpha(opacity)) + "000000";
+    var resolved = resolveColor(s);
+    if (resolved === null) {
+      // Still unknown (currentColor, a typo, …) — black, as before.
+      return "#" + pad2Hex(clampAlpha(opacity)) + "000000";
+    }
+    return "#" + pad2Hex(clampAlpha(resolved[1] * Number(opacity))) + resolved[0];
   }
 
+  // The base may be a hex string or a named/rgb() colour; its own alpha is
+  // ignored, since the alpha here comes from the gradient stop.
   function bakeColor(baseHex, opacity) {
-    var s = (baseHex || "#000000").replace(/^#/, "");
+    var s = String(baseHex === null || baseHex === undefined ? "#000000" : baseHex).trim();
+    if (!s) s = "#000000";
+    if (s.charAt(0) !== "#") {
+      var named = resolveColor(s);
+      s = "#" + (named ? named[0] : "000000");
+    }
+    s = s.replace(/^#/, "");
     if (s.length === 3) {
       s = s.split("").map(function (c) { return c + c; }).join("");
     }
     if (s.length === 8) s = s.slice(2);
     if (s.length !== 6) s = "000000";
     return "#" + pad2Hex(clampAlpha(opacity)) + s.toUpperCase();
+  }
+
+  // ──────────────────── path geometry ────────────────────
+
+  var PATH_CMD_RE = /([MmLlHhVvCcSsQqTtAaZz])([^MmLlHhVvCcSsQqTtAaZz]*)/g;
+
+  // Parameters consumed per path command.
+  var CMD_ARITY = { m: 2, l: 2, h: 1, v: 1, c: 6, s: 4, q: 4, t: 2, a: 7, z: 0 };
+
+  // Points sampled along each elliptical arc. An arc's endpoints alone say
+  // nothing about how far it bulges — the two half-arcs of a circle share one y
+  // — so the curve has to be walked to get a usable bounding box.
+  var ARC_SAMPLES = 16;
+
+  // Sample an SVG elliptical arc, endpoint parameterisation (F.6.1).
+  function arcPoints(x0, y0, rx, ry, phiDeg, largeArc, sweep, x1, y1) {
+    rx = Math.abs(rx);
+    ry = Math.abs(ry);
+    if (rx === 0 || ry === 0 || (x0 === x1 && y0 === y1)) return [[x1, y1]];
+    var phi = phiDeg * Math.PI / 180;
+    var cosP = Math.cos(phi), sinP = Math.sin(phi);
+
+    var dx2 = (x0 - x1) / 2, dy2 = (y0 - y1) / 2;
+    var x1p = cosP * dx2 + sinP * dy2;
+    var y1p = -sinP * dx2 + cosP * dy2;
+
+    // Scale up radii that are too small to span the endpoints (F.6.6).
+    var lam = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry);
+    if (lam > 1) {
+      var scale = Math.sqrt(lam);
+      rx *= scale;
+      ry *= scale;
+    }
+
+    var den = rx * rx * y1p * y1p + ry * ry * x1p * x1p;
+    var num = rx * rx * ry * ry - den;
+    var coef = den ? Math.sqrt(Math.max(0, num / den)) : 0;
+    if (!!largeArc === !!sweep) coef = -coef;
+    var cxp = coef * rx * y1p / ry;
+    var cyp = -coef * ry * x1p / rx;
+    var cx = cosP * cxp - sinP * cyp + (x0 + x1) / 2;
+    var cy = sinP * cxp + cosP * cyp + (y0 + y1) / 2;
+
+    var theta0 = Math.atan2((y1p - cyp) / ry, (x1p - cxp) / rx);
+    var theta1 = Math.atan2((-y1p - cyp) / ry, (-x1p - cxp) / rx);
+    var sweepAngle = theta1 - theta0;
+    if (sweep && sweepAngle < 0) sweepAngle += 2 * Math.PI;
+    else if (!sweep && sweepAngle > 0) sweepAngle -= 2 * Math.PI;
+
+    var pts = [];
+    for (var i = 1; i <= ARC_SAMPLES; i++) {
+      var t = theta0 + sweepAngle * i / ARC_SAMPLES;
+      var ct = Math.cos(t), st = Math.sin(t);
+      pts.push([cx + rx * ct * cosP - ry * st * sinP,
+                cy + rx * ct * sinP + ry * st * cosP]);
+    }
+    return pts;
+  }
+
+  // On-path coordinates of a path, in user units. Bézier control points are
+  // ignored — for the rounded rectangles and circles Figma emits, the endpoints
+  // already give the true bounding box — but arcs are sampled, since their
+  // endpoints do not bound them.
+  function pathPoints(d) {
+    var pts = [];
+    var cx = 0, cy = 0, sx = 0, sy = 0;
+    var m;
+    PATH_CMD_RE.lastIndex = 0;
+    while ((m = PATH_CMD_RE.exec(d || "")) !== null) {
+      var cmd = m[1];
+      var low = cmd.toLowerCase();
+      var rel = cmd !== cmd.toUpperCase();
+      if (low === "z") { cx = sx; cy = sy; continue; }
+      var arity = CMD_ARITY[low];
+      var nums = (m[2].match(NUM_RE_G) || []).map(Number);
+      var i = 0, first = true;
+      while (i + arity <= nums.length) {
+        var seg = nums.slice(i, i + arity);
+        i += arity;
+        if (low === "h") {
+          cx = rel ? cx + seg[0] : seg[0];
+        } else if (low === "v") {
+          cy = rel ? cy + seg[0] : seg[0];
+        } else if (low === "a") {
+          var px = cx, py = cy;
+          cx = rel ? cx + seg[5] : seg[5];
+          cy = rel ? cy + seg[6] : seg[6];
+          arcPoints(px, py, seg[0], seg[1], seg[2], seg[3], seg[4], cx, cy)
+            .forEach(function (pt) { pts.push(pt); });
+          first = false;
+          continue;
+        } else {
+          // The endpoint is always the last coordinate pair.
+          var nx = seg[seg.length - 2], ny = seg[seg.length - 1];
+          cx = rel ? cx + nx : nx;
+          cy = rel ? cy + ny : ny;
+        }
+        if (low === "m" && first) { sx = cx; sy = cy; }
+        pts.push([cx, cy]);
+        first = false;
+      }
+    }
+    return pts;
+  }
+
+  // [minX, minY, maxX, maxY] of a path, or null if it has no points.
+  function pathBbox(d) {
+    var pts = pathPoints(d);
+    if (!pts.length) return null;
+    var xs = pts.map(function (p) { return p[0]; });
+    var ys = pts.map(function (p) { return p[1]; });
+    return [Math.min.apply(null, xs), Math.min.apply(null, ys),
+            Math.max.apply(null, xs), Math.max.apply(null, ys)];
+  }
+
+  // Composite overHex6 onto baseHex6 at `alpha` → "RRGGBB".
+  function blendHex(baseHex6, overHex6, alpha) {
+    var out = "";
+    [0, 2, 4].forEach(function (i) {
+      var b = parseInt(baseHex6.substr(i, 2), 16);
+      var o = parseInt(overHex6.substr(i, 2), 16);
+      var v = roundHalfEvenInt(o * alpha + b * (1 - alpha));
+      out += pad2Hex(Math.max(0, Math.min(255, v)));
+    });
+    return out;
   }
 
   // ──────────────────── shape → path conversion ────────────────────
@@ -325,6 +540,52 @@
     return gradients;
   }
 
+  // Return {filter_id: {dx, dy, std, color, alpha}} for inner-shadow filters.
+  // Figma writes an inner shadow as feOffset + feGaussianBlur + an arithmetic
+  // feComposite (k2=-1, k3=1) that subtracts the offset copy from the shape,
+  // coloured by a trailing feColorMatrix. Filters we do not recognise are left
+  // out, and the shape keeps its flat fill.
+  function parseFilters(root) {
+    var filters = {};
+    descendantsByTagNS(root, "filter").forEach(function (f) {
+      var fid = f.getAttribute("id");
+      if (!fid) return;
+      var dx = 0, dy = 0, std = 0, color = null, alpha = 1.0, isInner = false;
+      elementChildren(f).forEach(function (child) {
+        var ctag = localName(child);
+        if (ctag === "feOffset") {
+          dx = _num(child, "dx");
+          dy = _num(child, "dy");
+        } else if (ctag === "feGaussianBlur") {
+          var raw = (child.getAttribute("stdDeviation") || "0").trim().split(/\s+/);
+          var s = parseFloat(raw[0]);
+          std = Number.isNaN(s) ? 0 : s;
+        } else if (ctag === "feComposite") {
+          isInner = isInner || (
+            child.getAttribute("operator") === "arithmetic"
+            && parseFloat(child.getAttribute("k2") || "0") === -1
+            && parseFloat(child.getAttribute("k3") || "0") === 1
+          );
+        } else if (ctag === "feColorMatrix") {
+          // The first matrix just isolates SourceAlpha; the later one carries
+          // the shadow colour in its constant column.
+          if (child.getAttribute("in") === "SourceAlpha") return;
+          var vals = ((child.getAttribute("values") || "").match(NUM_RE_G) || []).map(Number);
+          if (vals.length >= 20) {
+            color = [4, 9, 14].map(function (i) {
+              return pad2Hex(Math.max(0, Math.min(255, roundHalfEvenInt(vals[i] * 255))));
+            }).join("");
+            alpha = Math.max(0, Math.min(1, vals[18]));
+          }
+        }
+      });
+      if (isInner && color && std > 0) {
+        filters[fid] = { dx: dx, dy: dy, std: std, color: color, alpha: alpha };
+      }
+    });
+    return filters;
+  }
+
   // Return {mask_id: descriptor} describing how each mask maps to VectorDrawable.
   //   * fade mask → {gradient_id} — content is a gradient fill; baked into the
   //     masked path as a soft alpha ramp (emitPath Case A).
@@ -393,7 +654,92 @@
     return lines.join("\n");
   }
 
-  function emitPath(el, gradients, maskCtx, dOverride) {
+  // Directions sampled around the outline. Eight is the sweet spot: it tracks the
+  // real shadow to ~6% while keeping neighbouring pixels within ~2 colour levels
+  // of each other, which is what the true filter itself does.
+  var INNER_SHADOW_DIRECTIONS = 8;
+
+  // Below this the layer is invisible and only costs XML.
+  var MIN_SHADOW_STRENGTH = 0.02;
+
+  function smoothstep(x) {
+    x = Math.max(0, Math.min(1, x));
+    return x * x * (3 - 2 * x);
+  }
+
+  // Approximate a Figma inner shadow as overlapping gradient layers.
+  //
+  // VectorDrawable has no filters, and the two obvious stand-ins both fail: one
+  // linear gradient can only darken one side of the shape, and stroked bands
+  // hugging the outline step visibly between bands.
+  //
+  // So the rim is decomposed by direction instead. For each of a few directions
+  // around the circle we emit one copy of the shape filled with a linear
+  // gradient that runs from transparent, `reach` inside, to the shadow colour at
+  // the outline's far extreme in that direction. Each layer is a smooth
+  // gradient, and together they cover every edge, corner and diagonal.
+  //
+  // How dark each direction goes follows the filter itself: an edge is shadowed
+  // in proportion to how far the offset copy of the shape has slid off it, which
+  // the blur then softens — hence smoothstep over ±2σ of that exposure.
+  // Returns null when the shape is too small to carry the effect.
+  function emitInnerShadow(d, baseColor, filt, indent) {
+    if (indent === undefined) indent = "  ";
+    var pts = pathPoints(d);
+    if (!pts.length) return null;
+    var xs = pts.map(function (q) { return q[0]; });
+    var ys = pts.map(function (q) { return q[1]; });
+    var spanX = Math.max.apply(null, xs) - Math.min.apply(null, xs);
+    var spanY = Math.max.apply(null, ys) - Math.min.apply(null, ys);
+    if (Math.min(spanX, spanY) <= 0) return null;
+
+    var dx = filt.dx, dy = filt.dy, sigma = filt.std;
+    var rgb = filt.color;
+
+    var layers = [
+      indent + "<path",
+      indent + '    android:pathData="' + d + '"',
+      indent + '    android:fillColor="' + baseColor + '"/>',
+    ];
+
+    var n = INNER_SHADOW_DIRECTIONS;
+    for (var k = 0; k < n; k++) {
+      var theta = 2 * Math.PI * k / n;
+      var nx = Math.cos(theta), ny = Math.sin(theta);
+      // How far the offset copy has slid off this edge: positive exposes it to
+      // the shadow, negative tucks it under the copy.
+      var exposure = -(dx * nx + dy * ny);
+      var strength = sigma ? filt.alpha * smoothstep(0.5 + exposure / (4 * sigma)) : 0;
+      if (strength < MIN_SHADOW_STRENGTH) continue;
+      var projections = pts.map(function (q) { return q[0] * nx + q[1] * ny; });
+      var pFar = Math.max.apply(null, projections);
+      var pNear = Math.min.apply(null, projections);
+      var reach = Math.min(Math.max(0, exposure) + 2 * sigma, pFar - pNear);
+      if (reach <= 0) continue;
+      var start = pFar - reach;
+      layers.push(
+        indent + "<path",
+        indent + '    android:pathData="' + d + '">',
+        indent + '  <aapt:attr name="android:fillColor">',
+        indent + "    <gradient",
+        indent + '        android:startX="' + roundNum(start * nx) + '"',
+        indent + '        android:startY="' + roundNum(start * ny) + '"',
+        indent + '        android:endX="' + roundNum(pFar * nx) + '"',
+        indent + '        android:endY="' + roundNum(pFar * ny) + '"',
+        indent + '        android:type="linear">',
+        // The transparent stop keeps the shadow's own RGB, or the ramp would
+        // interpolate through black on its way to clear.
+        indent + '      <item android:offset="0" android:color="#00' + rgb + '"/>',
+        indent + '      <item android:offset="1" android:color="#' + pad2Hex(clampAlpha(strength)) + rgb + '"/>',
+        indent + "    </gradient>",
+        indent + "  </aapt:attr>",
+        indent + "</path>"
+      );
+    }
+    return layers.join("\n");
+  }
+
+  function emitPath(el, gradients, maskCtx, dOverride, filterCtx) {
     var d = (dOverride !== undefined && dOverride !== null) ? dOverride : el.getAttribute("d");
     if (!d) return null;
     d = roundPathData(d);
@@ -411,7 +757,7 @@
     // Case A: path inside a <g mask="..."> whose mask is a gradient
     if (maskCtx !== undefined && maskCtx !== null) {
       var gradA = gradients[maskCtx.gradient_id];
-      var base = (fill && fill.charAt(0) === "#") ? fill : "#000000";
+      var base = (fill && fill.trim().toLowerCase() !== "none") ? fill : "#000000";
       var blockA = emitGradientBlock(gradA, base);
       return '  <path\n      android:pathData="' + d + '">\n' + blockA + '\n  </path>';
     }
@@ -424,7 +770,18 @@
       return '  <path\n      android:pathData="' + d + '">\n' + blockB + '\n  </path>';
     }
 
-    // Case C: plain fill / stroke
+    // Case C: solid fill inside a <g filter="..."> that is an inner shadow —
+    // approximate the shadow instead of dropping it.
+    if (filterCtx !== undefined && filterCtx !== null
+        && fill && fill.trim().toLowerCase() !== "none") {
+      var baseColor = toAndroidColor(fill, fo);
+      if (baseColor) {
+        var blockC = emitInnerShadow(d, baseColor, filterCtx);
+        if (blockC) return blockC;
+      }
+    }
+
+    // Case D: plain fill / stroke
     var attrs = ['      android:pathData="' + d + '"'];
     if (fill && fill.trim().toLowerCase() !== "none") {
       var col = toAndroidColor(fill, fo);
@@ -465,13 +822,20 @@
 
   // ───────────────────────── walk ─────────────────────────
 
-  function walk(el, gradients, masks, outPaths) {
+  function walk(el, gradients, masks, filters, outPaths, filterCtx) {
     var tag = localName(el);
 
     if (SKIP_TAGS.indexOf(tag) !== -1) return;
+    if (filterCtx === undefined) filterCtx = null;
+
+    // An inner-shadow filter on the element itself applies to it and its subtree.
+    var ownFilterId = urlId(el.getAttribute("filter")) || "";
+    if (Object.prototype.hasOwnProperty.call(filters, ownFilterId)) {
+      filterCtx = filters[ownFilterId];
+    }
 
     if (tag === "path") {
-      var sp = emitPath(el, gradients);
+      var sp = emitPath(el, gradients, null, null, filterCtx);
       if (sp) outPaths.push(sp);
       return;
     }
@@ -479,7 +843,7 @@
     if (SHAPE_TAGS.indexOf(tag) !== -1) {
       var pd = shapeToPathData(el, tag);
       if (pd) {
-        var ss = emitPath(el, gradients, null, pd);
+        var ss = emitPath(el, gradients, null, pd, filterCtx);
         if (ss) outPaths.push(ss);
       }
       return;
@@ -507,21 +871,21 @@
           // Recurse so nested groups/shapes are preserved.
           var inner = [];
           elementChildren(el).forEach(function (child) {
-            walk(child, gradients, masks, inner);
+            walk(child, gradients, masks, filters, inner, filterCtx);
           });
           if (inner.length) outPaths.push(emitClipGroup(mctx.clip, inner));
         }
         return;
       }
       elementChildren(el).forEach(function (child) {
-        walk(child, gradients, masks, outPaths);
+        walk(child, gradients, masks, filters, outPaths, filterCtx);
       });
       return;
     }
 
     // svg root or other container — recurse
     elementChildren(el).forEach(function (child) {
-      walk(child, gradients, masks, outPaths);
+      walk(child, gradients, masks, filters, outPaths, filterCtx);
     });
   }
 
@@ -546,12 +910,20 @@
   }
 
   function buildVectorXml(root) {
+    var rootTag = (root.tagName || "").split(":").pop().toLowerCase();
+    if (rootTag !== "svg") {
+      throw new Error(
+        "root element is <" + rootTag + ">, not <svg> — this file is not an SVG"
+      );
+    }
+
     var gradients = parseGradients(root);
     var masks = parseMasks(root, gradients);
+    var filters = parseFilters(root);
     var dims = getDimensions(root);
 
     var outPaths = [];
-    walk(root, gradients, masks, outPaths);
+    walk(root, gradients, masks, filters, outPaths);
 
     var needsAapt = outPaths.some(function (p) { return p.indexOf("aapt:attr") !== -1; });
     var aaptNs = needsAapt ? '\n    xmlns:aapt="http://schemas.android.com/aapt"' : "";
@@ -589,6 +961,7 @@
       roundNum: roundNum, roundPathData: roundPathData,
       toAndroidColor: toAndroidColor, bakeColor: bakeColor,
       shapeToPathData: shapeToPathData,
+      pathBbox: pathBbox, blendHex: blendHex, parseFilters: parseFilters,
     },
   };
 
